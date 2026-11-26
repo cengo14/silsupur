@@ -171,7 +171,10 @@ enum JunkScanner {
         switch rule.category {
         case "Claude Sanal Makinesi":
             return (claudeRunning ? "⚠️ Claude şu an açık — silmeden önce Claude'u tamamen kapat (⌘Q). " : "")
-                + "Claude'un kod çalıştırma, dosya oluşturma ve ajan (Cowork) özellikleri için kullandığı sanal makine. Silersen sohbetlerin ve projelerin gitmez; Claude bu özellikleri bir sonraki kullanışında sanal makineyi yeniden indirir (~1,5 GB) ve kurar, birkaç dakika sürer. Bu özellikleri kullanmıyorsan uzun süre geri gelmez."
+                + "Claude'un kod çalıştırma ve ajan (Cowork) özellikleri için kullandığı Linux sanal makinesi. "
+                + "Hafızan, sohbetlerin, ayarların ve Claude Code hafızası (~/.claude) SİLİNMEZ — onlar başka yerde. "
+                + "Tek risk: sanal makine içinde oluşturulup Mac'ine indirmediğin dosyalar gidebilir. "
+                + "Claude bu özellikleri bir sonraki kullanışında sanal makineyi yeniden indirir (~1,5 GB) ve kurar."
         case "Claude Code Eski Sohbetleri":
             return "Bu eski Claude Code sohbetine `claude --resume` ile geri dönemezsin. Projendeki kod ve Claude'un hafızası (memory) etkilenmez."
         case "Eski Uygulama Sürümleri":
