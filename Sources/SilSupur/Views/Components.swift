@@ -232,6 +232,7 @@ struct ResultBanner: View {
     let result: CleanResult
     var onDismiss: () -> Void
     @State private var showFailures = false
+    @State private var trashEmptied = false
 
     var body: some View {
         let ok = result.failures.isEmpty
@@ -241,9 +242,12 @@ struct ResultBanner: View {
                     .font(.title3)
                     .foregroundStyle(ok ? .green : .orange)
                     .symbolEffect(.bounce, options: .nonRepeating)
-                Text("\(result.count) öğe \(result.permanent ? "kalıcı olarak silindi" : "çöp kutusuna taşındı") · \(Fmt.bytes(result.freed))")
+                Text(trashEmptied
+                     ? "Çöp kutusu boşaltıldı · \(Fmt.bytes(result.freed)) alan açıldı"
+                     : "\(result.count) öğe \(result.permanent ? "kalıcı olarak silindi" : "çöp kutusuna taşındı") · \(Fmt.bytes(result.freed))")
                     .font(.callout.weight(.semibold))
-                if !result.permanent && result.count > 0 {
+                    .contentTransition(.opacity)
+                if !result.permanent && result.count > 0 && !trashEmptied {
                     Text("Alanı geri kazanmak için çöpü boşalt.").font(.caption).foregroundStyle(.secondary)
                     Button("Çöpü Boşalt") { TrashHelper.confirmAndEmpty() }.buttonStyle(.glass).controlSize(.small)
                 }
@@ -271,6 +275,12 @@ struct ResultBanner: View {
         .glassCard(18, tint: (ok ? Color.green : Color.orange).opacity(0.18))
         .padding(.horizontal, 16).padding(.bottom, 8)
         .transition(.move(edge: .bottom).combined(with: .opacity))
+        // Çöp nereden boşaltılırsa boşaltılsın (bu banner, Genel Bakış, menü çubuğu) uyarıyı güncelle ve kapat.
+        .onReceive(NotificationCenter.default.publisher(for: .trashEmptied)) { _ in
+            guard !result.permanent, !trashEmptied else { return }
+            withAnimation(.smooth) { trashEmptied = true }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { withAnimation(.smooth) { onDismiss() } }
+        }
     }
 }
 
@@ -289,6 +299,7 @@ enum TrashHelper {
             e.messageText = "Çöp boşaltılamadı"
             e.informativeText = err
             e.runModal()
+            return
         }
         NotificationCenter.default.post(name: .trashEmptied, object: nil)
     }

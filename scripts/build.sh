@@ -62,6 +62,8 @@ echo "✓ Hazır: $APP"
 if [[ "${1:-}" == "install" ]]; then
   mkdir -p ~/Applications
   pkill -x SilSupur 2>/dev/null || true
+  # Eski sürüm tamamen kapanmadan açarsak macOS kapanmakta olanı öne getirir; bekle.
+  for _ in {1..50}; do pgrep -x SilSupur >/dev/null || break; sleep 0.1; done
   rm -rf ~/Applications/SilSupur.app
   cp -R "$APP" ~/Applications/
   echo "✓ Kuruldu: ~/Applications/SilSupur.app"

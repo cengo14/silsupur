@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 
 struct JunkRule {
     let category: String
@@ -11,6 +11,8 @@ struct JunkRule {
     var minAgeDays: Int? = nil
     var extensions: Set<String>? = nil
     var exclude: Set<String> = []
+    /// Yolları tarama anında hesaplayan kurallar için (ör. tüm Electron uygulamalarını bulmak).
+    var resolve: (() -> [String])? = nil
 }
 
 enum JunkScanner {
@@ -33,20 +35,11 @@ enum JunkScanner {
                                       "~/Library/Developer/CoreSimulator/Caches",
                                       "~/Library/Developer/Xcode/Products"], children: false),
         JunkRule(category: "Electron / Tarayıcı Önbellekleri", icon: "globe",
-                 note: "VS Code, Cursor, Slack, Discord, Chrome vb. iç önbellekleri.",
-                 risk: .safe, paths: [
-                    "~/Library/Application Support/Code/Cache", "~/Library/Application Support/Code/CachedData",
-                    "~/Library/Application Support/Code/CachedExtensionVSIXs",
-                    "~/Library/Application Support/Code/Service Worker/CacheStorage",
-                    "~/Library/Application Support/Cursor/Cache", "~/Library/Application Support/Cursor/CachedData",
-                    "~/Library/Application Support/Cursor/Service Worker/CacheStorage",
-                    "~/Library/Application Support/Slack/Cache",
-                    "~/Library/Application Support/Slack/Service Worker/CacheStorage",
-                    "~/Library/Application Support/discord/Cache",
-                    "~/Library/Application Support/Google/Chrome/Default/Service Worker/CacheStorage",
-                    "~/Library/Application Support/Microsoft Teams/Cache",
-                    "~/Library/Application Support/Claude/Cache",
-                 ], children: false),
+                 note: "Claude, VS Code, Cursor, Slack, Discord, Chrome, Brave vb. Chromium tabanlı uygulamaların iç önbellekleri.",
+                 risk: .safe, paths: [], children: false, resolve: { JunkScanner.electronCaches() }),
+        JunkRule(category: "Eski Uygulama Sürümleri", icon: "clock.badge.xmark",
+                 note: "Uygulamaların yanında tuttuğu, artık kullanılmayan eski sürüm klasörleri.",
+                 risk: .safe, paths: [], children: false, resolve: { JunkScanner.oldVersions() }),
         JunkRule(category: "Paket Yöneticisi Önbellekleri", icon: "shippingbox",
                  note: "Homebrew, npm, Yarn, pnpm, pip, CocoaPods indirmeleri. Gerekirse yeniden indirilir.",
                  risk: .safe, paths: ["~/Library/Caches/Homebrew", "~/.npm/_cacache", "~/Library/Caches/Yarn",
@@ -79,6 +72,12 @@ enum JunkScanner {
                  risk: .caution, paths: ["~/.gradle/caches", "~/.cargo/registry", "~/go/pkg/mod",
                                          "~/Library/Caches/ms-playwright", "~/.cache/puppeteer",
                                          "~/.m2/repository", "~/.pub-cache", "~/.android/cache"], children: false),
+        JunkRule(category: "Claude Sanal Makinesi", icon: "shippingbox.and.arrow.backward",
+                 note: "Claude masaüstünün kod çalıştırma / ajan modu için indirdiği Linux sanal makinesi.",
+                 risk: .caution, paths: ["~/Library/Application Support/Claude/vm_bundles/claudevm.bundle"], children: false),
+        JunkRule(category: "Claude Code Eski Sohbetleri", icon: "bubble.left.and.text.bubble.right",
+                 note: "30 günden uzun süredir dokunulmamış Claude Code sohbet kayıtları.",
+                 risk: .caution, paths: [], children: false, resolve: { JunkScanner.oldClaudeTranscripts() }),
         JunkRule(category: "Android Sistem İmajları", icon: "cpu",
                  note: "Emülatör imajları. Kullanmadığın sürümleri sil.",
                  risk: .caution, paths: ["~/Library/Android/sdk/system-images"]),
@@ -108,7 +107,7 @@ enum JunkScanner {
         let keys: [URLResourceKey] = [.contentModificationDateKey, .addedToDirectoryDateKey]
 
         for rule in rules {
-            for raw in rule.paths {
+            for raw in rule.resolve?() ?? rule.paths {
                 if r.isCancelled { return items }
                 let base = URL(fileURLWithPath: raw.expandingTilde)
                 guard fm.fileExists(atPath: base.path) else { continue }
@@ -138,10 +137,13 @@ enum JunkScanner {
                     let size = FileSizer.size(of: t)
                     guard size > 0 else { continue }
                     seen.insert(path)
+                    var risk = rule.risk
+                    if rule.category == "Claude Sanal Makinesi" && claudeRunning { risk = .risky }
                     items.append(CleanItem(
-                        url: t, size: size, risk: rule.risk, category: rule.category,
+                        url: t, size: size, risk: risk, category: rule.category,
                         categoryIcon: rule.icon, note: rule.note, modified: FileSizer.modified(t),
-                        isSelected: rule.risk == .safe, impact: impact(for: t, rule: rule)
+                        isSelected: risk == .safe, displayName: displayName(for: t, rule: rule),
+                        impact: impact(for: t, rule: rule)
                     ))
                 }
             }
@@ -167,6 +169,14 @@ enum JunkScanner {
         if let s = ImpactText.forPath(p) { return s }
         let name = t.lastPathComponent
         switch rule.category {
+        case "Claude Sanal Makinesi":
+            return (claudeRunning ? "⚠️ Claude şu an açık — silmeden önce Claude'u tamamen kapat (⌘Q). " : "")
+                + "Claude'un kod çalıştırma, dosya oluşturma ve ajan (Cowork) özellikleri için kullandığı sanal makine. Silersen sohbetlerin ve projelerin gitmez; Claude bu özellikleri bir sonraki kullanışında sanal makineyi yeniden indirir (~1,5 GB) ve kurar, birkaç dakika sürer. Bu özellikleri kullanmıyorsan uzun süre geri gelmez."
+        case "Claude Code Eski Sohbetleri":
+            return "Bu eski Claude Code sohbetine `claude --resume` ile geri dönemezsin. Projendeki kod ve Claude'un hafızası (memory) etkilenmez."
+        case "Eski Uygulama Sürümleri":
+            let app = AppResolver.appName(inPath: p) ?? "Uygulama"
+            return "\(app)'un kullanılmayan eski sürüm dosyaları (\(name)). Güncel sürüm yerinde kalır."
         case "Uygulama Önbellekleri":
             if let app = AppResolver.appName(for: name) {
                 return "\(app) önbelleği. \(app) bir sonraki açılışta yeniden oluşturur; ilk açılış biraz yavaş olabilir. Verilerin ve ayarların silinmez."
@@ -184,6 +194,94 @@ enum JunkScanner {
         default:
             return ruleImpact[rule.category] ?? rule.note
         }
+    }
+
+    /// Okunaklı ad: "Claude · Code Cache", "android/mosque-finder · 12 Eki sohbeti".
+    static func displayName(for t: URL, rule: JunkRule) -> String? {
+        switch rule.category {
+        case "Electron / Tarayıcı Önbellekleri", "Eski Uygulama Sürümleri":
+            let app = AppResolver.appName(inPath: t.path) ?? t.deletingLastPathComponent().lastPathComponent
+            let leaf = t.path.hasSuffix("/CacheStorage") || t.path.hasSuffix("/ScriptCache")
+                ? "Service Worker " + t.lastPathComponent : t.lastPathComponent
+            return "\(app) · \(leaf)"
+        case "Claude Sanal Makinesi":
+            return "Claude sanal makinesi (claudevm.bundle)"
+        case "Claude Code Eski Sohbetleri":
+            // Klasör adı proje yolunun "/" yerine "-" yazılmış hali: -Users-ad-Documents-x-y
+            var proj = t.deletingLastPathComponent().lastPathComponent
+            let enc = homePath.replacingOccurrences(of: "/", with: "-")
+            if proj.hasPrefix(enc) { proj = String(proj.dropFirst(enc.count)) }
+            if let r = proj.range(of: "--claude-worktrees-") { proj = String(proj[..<r.lowerBound]) + " (worktree)" }
+            let parts = proj.split(separator: "-").suffix(2).joined(separator: "/")
+            let date = FileSizer.modified(t).map { Fmt.dateFormatter.string(from: $0).prefix(10) } ?? ""
+            return "\(parts) · \(date) sohbeti"
+        default:
+            return nil
+        }
+    }
+
+    static var claudeRunning: Bool {
+        !NSRunningApplication.runningApplications(withBundleIdentifier: "com.anthropic.claudefordesktop").isEmpty
+    }
+
+    /// Application Support altındaki tüm Chromium/Electron profillerinin önbellek klasörleri.
+    /// Profil olduğu "Local Storage"/"Session Storage"/"IndexedDB"/"Preferences" varlığından anlaşılır.
+    static func electronCaches() -> [String] {
+        let fm = FileManager.default
+        let base = URL(fileURLWithPath: homePath + "/Library/Application Support")
+        let cacheNames = ["Cache", "Code Cache", "GPUCache", "DawnCache", "DawnGraphiteCache", "DawnWebGPUCache",
+                          "GraphiteDawnCache", "ShaderCache", "GrShaderCache", "CachedData", "CachedExtensionVSIXs",
+                          "Service Worker/CacheStorage", "Service Worker/ScriptCache", "component_crx_cache"]
+        let markers = ["Local Storage", "Session Storage", "IndexedDB", "Preferences"]
+        var out: [String] = []
+        var seen = Set<String>()
+        func probe(_ dir: URL) {
+            guard seen.insert(dir.path).inserted,
+                  markers.contains(where: { fm.fileExists(atPath: dir.appendingPathComponent($0).path) }) else { return }
+            for n in cacheNames {
+                let u = dir.appendingPathComponent(n)
+                if fm.fileExists(atPath: u.path) { out.append(u.path) }
+            }
+        }
+        for app in FileSizer.children(of: base) where FileSizer.isDirectory(app) {
+            if app.lastPathComponent == "MobileSync" { continue }
+            probe(app)
+            // Google/Chrome/Default, BraveSoftware/Brave-Browser/Default, Microsoft Edge/Default gibi profiller
+            for sub in FileSizer.children(of: app) where FileSizer.isDirectory(sub) {
+                probe(sub)
+                probe(sub.appendingPathComponent("Default"))
+            }
+        }
+        return out
+    }
+
+    /// Sürüm klasörü tutan uygulamalarda en yenisi dışındaki sürümler.
+    static func oldVersions() -> [String] {
+        let dirs = [homePath + "/Library/Application Support/Claude/claude-code",
+                    homePath + "/Library/Application Support/Claude/claude-code-vm",
+                    homePath + "/.local/share/claude/versions"]
+        var out: [String] = []
+        for d in dirs {
+            let kids = FileSizer.children(of: URL(fileURLWithPath: d), keys: [.contentModificationDateKey])
+                .filter { $0.lastPathComponent.first?.isNumber == true }
+            guard kids.count > 1 else { continue }
+            let newest = kids.max { $0.lastPathComponent.compare($1.lastPathComponent, options: .numeric) == .orderedAscending }
+            out += kids.filter { $0 != newest }.map(\.path)
+        }
+        return out
+    }
+
+    /// ~/.claude/projects altındaki 30+ gün eski sohbet kayıtları (hafıza klasörlerine dokunulmaz).
+    static func oldClaudeTranscripts() -> [String] {
+        let root = URL(fileURLWithPath: homePath + "/.claude/projects")
+        let limit = Date().addingTimeInterval(-30 * 86400)
+        var out: [String] = []
+        for proj in FileSizer.children(of: root) where FileSizer.isDirectory(proj) {
+            for f in FileSizer.children(of: proj, keys: [.contentModificationDateKey]) where f.pathExtension == "jsonl" {
+                if let d = FileSizer.modified(f), d < limit { out.append(f.path) }
+            }
+        }
+        return out
     }
 
     /// Başka bir öğenin içinde kalan öğeleri çıkarır (çift sayımı önler).
