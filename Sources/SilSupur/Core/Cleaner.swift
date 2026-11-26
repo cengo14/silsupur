@@ -18,7 +18,8 @@ enum Cleaner {
                         "/Library/HTTPStorages", "/Library/WebKit", "/Developer", "/Projects"]
         for sub in homeSubs { s.insert(h + sub) }
         for sub in ["/Library/Application Support", "/Library/Caches", "/Library/LaunchAgents",
-                    "/Library/LaunchDaemons", "/Library/Preferences", "/Library/Logs"] { s.insert(sub) }
+                    "/Library/LaunchDaemons", "/Library/Preferences", "/Library/Logs", "/Library/PrivilegedHelperTools",
+                    "/Library/Extensions", "/Library/Filesystems", "/Library/PreferencePanes"] { s.insert(sub) }
         return s
     }()
 
@@ -26,7 +27,8 @@ enum Cleaner {
     static let allowedRoots: [String] = [
         homePath + "/", "/Applications/", "/Library/Application Support/", "/Library/Caches/",
         "/Library/LaunchAgents/", "/Library/LaunchDaemons/", "/Library/Preferences/", "/Library/Logs/",
-        "/Users/Shared/",
+        "/Users/Shared/", "/Library/PrivilegedHelperTools/", "/Library/Extensions/", "/Library/Filesystems/",
+        "/Library/PreferencePanes/",
     ]
 
     /// Silinemezse sebebini döndürür.

@@ -100,6 +100,14 @@ struct UninstallerView: View {
                         }
                     }
                     Spacer()
+                    if let u = model.officialUninstaller {
+                        VStack(alignment: .trailing, spacing: 4) {
+                            Button("Resmi Kaldırıcı", systemImage: "wand.and.rays") { model.runOfficialUninstaller() }
+                                .buttonStyle(.glassProminent).tint(.orange)
+                            Text("Sürücü/servis kurduysa önce bunu kullan").font(.caption2).foregroundStyle(.secondary)
+                        }
+                        .help(u.path)
+                    }
                     if model.isRunning(app) {
                         VStack(alignment: .trailing, spacing: 4) {
                             Label("Uygulama şu an açık", systemImage: "exclamationmark.triangle.fill")

@@ -346,6 +346,7 @@ final class UninstallerModel: ObservableObject {
     @Published var search = ""
     @Published var sortBySize = false
     @Published var leftovers: ScanModel?
+    @Published var officialUninstaller: URL?
     private var sizeTask: Task<Void, Never>?
 
     var selectedApp: InstalledApp? { apps.first { $0.id == selectedID } }
@@ -382,7 +383,8 @@ final class UninstallerModel: ObservableObject {
 
     func select(_ id: String?) {
         selectedID = id
-        guard let app = selectedApp else { leftovers = nil; return }
+        guard let app = selectedApp else { leftovers = nil; officialUninstaller = nil; return }
+        officialUninstaller = OfficialUninstaller.find(name: app.name, bundleID: app.bundleID, appURL: app.url)
         let m = ScanModel { r in AppScanner.leftovers(for: app, r: r) }
         leftovers = m
         m.scan()
@@ -396,6 +398,26 @@ final class UninstallerModel: ObservableObject {
                                      version: info?["CFBundleShortVersionString"] as? String))
         }
         select(url.path)
+    }
+
+    func runOfficialUninstaller() {
+        guard let app = selectedApp, let u = officialUninstaller,
+              OfficialUninstaller.confirm(u, for: app.name) else { return }
+        Task {
+            let r = await OfficialUninstaller.run(u)
+            if r.ok {
+                HistoryLog.append([HistoryEntry(date: Date(), mode: "Kaldırıcı", size: 0, path: u.path,
+                                                category: "Resmi kaldırıcı: \(app.name)")])
+            }
+            if !r.ok {
+                let a = NSAlert()
+                a.messageText = "Resmi kaldırıcı çalışmadı"
+                a.informativeText = r.output
+                a.runModal()
+            }
+            // Kaldırıcı bitince ne kaldığını görmek için yeniden tara.
+            if u.pathExtension != "app" { load(); leftovers?.scan() }
+        }
     }
 
     func isRunning(_ app: InstalledApp) -> Bool {

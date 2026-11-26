@@ -5,6 +5,31 @@ enum CLIReport {
     static func run() {
         let args = CommandLine.arguments
         if args.contains("transfertest") { transferTest(); return }
+        if args.contains("uninstallertest") {
+            // Paragon düzenini taklit eder: <tmp>/Vendor Software/{com.vendor.ntfsd, com.vendor.ntfs.uninstall}
+            let base = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("silsupur-ut-\(UUID().uuidString.prefix(6))/Vendor Software")
+            try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+            let daemon = base.appendingPathComponent("com.vendor.ntfsd")
+            let un = base.appendingPathComponent("com.vendor.ntfs.uninstall")
+            FileManager.default.createFile(atPath: daemon.path, contents: Data("#!/bin/sh\n".utf8), attributes: [.posixPermissions: 0o755])
+            FileManager.default.createFile(atPath: un.path, contents: Data("#!/bin/sh\n".utf8), attributes: [.posixPermissions: 0o755])
+            let hit = OfficialUninstaller.find(name: "NTFS for Mac", bundleID: "com.vendor.ntfsd", appURL: nil, near: [daemon.path])
+            print("bulunan: \(hit?.lastPathComponent ?? "YOK") → \(hit?.resolvingSymlinksInPath().path == un.resolvingSymlinksInPath().path ? "DOĞRU" : "YANLIŞ")")
+            let miss = OfficialUninstaller.find(name: "Yok", bundleID: "com.yok.app", appURL: nil, near: ["/nonexistent/x"])
+            print("olmayan için: \(miss == nil ? "DOĞRU (bulunamadı)" : "YANLIŞ: \(miss!.path)")")
+            try? FileManager.default.removeItem(at: base.deletingLastPathComponent())
+            return
+        }
+        // SilSupur --report app=Malwarebytes  → kalıntılar + resmi kaldırıcı (hiçbir şey silmez)
+        if let q = args.first(where: { $0.hasPrefix("app=") })?.dropFirst(4) {
+            let r = ProgressReporter { _ in }
+            for app in AppScanner.installedApps() where app.name.localizedCaseInsensitiveContains(String(q)) {
+                print(section("Kaldırma önizlemesi: \(app.name) (\(app.bundleID ?? "-"))", AppScanner.leftovers(for: app, r: r)))
+                let u = OfficialUninstaller.find(name: app.name, bundleID: app.bundleID, appURL: app.url)
+                print("   Resmi kaldırıcı: \(u?.path ?? "bulunamadı")")
+            }
+            return
+        }
         let all = ["junk", "dev", "leftovers", "large", "dup", "apps", "photos", "videos", "audio"]
         var wanted = all.filter { args.contains($0) }
         if wanted.isEmpty { wanted = ["junk", "dev", "leftovers"] }

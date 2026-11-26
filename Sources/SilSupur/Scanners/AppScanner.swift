@@ -94,6 +94,7 @@ enum AppScanner {
         .init(path: "~/Library/Cookies", label: "Çerezler", icon: "circle.grid.cross", risk: .caution),
         .init(path: "~/Library/LaunchAgents", label: "Başlangıç Ajanları", icon: "power", risk: .caution),
         .init(path: "~/Library/Application Scripts", label: "Uygulama Betikleri", icon: "applescript", risk: .caution),
+        .init(path: "~/Library/PreferencePanes", label: "Ayar Panelleri", icon: "gearshape", risk: .caution),
         .init(path: "~/Library/Developer/Xcode/DerivedData", label: "Önbellekler", icon: "archivebox", risk: .safe),
     ]
 
@@ -103,11 +104,26 @@ enum AppScanner {
         .init(path: "/Library/Preferences", label: "Sistem Geneli Veriler (yönetici)", icon: "lock", risk: .risky),
         .init(path: "/Library/LaunchAgents", label: "Sistem Başlangıç Servisleri (yönetici)", icon: "lock", risk: .risky),
         .init(path: "/Library/LaunchDaemons", label: "Sistem Başlangıç Servisleri (yönetici)", icon: "lock", risk: .risky),
+        .init(path: "/Library/PrivilegedHelperTools", label: "Yönetici Yardımcıları (yönetici)", icon: "lock.shield", risk: .risky),
+        .init(path: "/Library/Extensions", label: "Sürücüler (yönetici)", icon: "cpu", risk: .risky),
+        .init(path: "/Library/Filesystems", label: "Dosya Sistemi Eklentileri (yönetici)", icon: "externaldrive", risk: .risky),
+        .init(path: "/Library/PreferencePanes", label: "Ayar Panelleri (yönetici)", icon: "gearshape", risk: .risky),
+    ]
+
+    /// İçindeki kimliğe (Label / CFBundleIdentifier) bakılarak eşleştirilen klasörler.
+    static let identifierMatchedDirs: Set<String> = [
+        "/Library/LaunchAgents", "/Library/LaunchDaemons", "/Library/PrivilegedHelperTools", "/Library/Extensions",
+        "/Library/Filesystems", "/Library/PreferencePanes", "~/Library/LaunchAgents", "~/Library/PreferencePanes",
     ]
 
     /// Bir uygulamanın kendisini ve geride bıraktığı dosyaları bulur.
     static func leftovers(for app: InstalledApp, r: ProgressReporter) -> [CleanItem] {
         var items: [CleanItem] = []
+        // Firmanın Mac'teki tek uygulaması bu mu? (O zaman aynı firmanın sürücü/servisleri büyük ihtimalle bunundur.)
+        let appVendor = app.bundleID.map { vendor($0.lowercased()) } ?? ""
+        let vendorUnique = !appVendor.isEmpty && !appVendor.hasPrefix("com.apple")
+            && installedApps().filter { ($0.bundleID.map { vendor($0.lowercased()) }) == appVendor }.count <= 1
+        var vendorOnly = Set<String>()
         let appSize = app.size ?? FileSizer.size(of: app.url)
         items.append(CleanItem(url: app.url, size: appSize, risk: app.isApple ? .risky : .caution,
                                category: "Uygulama", categoryIcon: "app",
@@ -130,12 +146,28 @@ enum AppScanner {
                     }
                 }
             }
+            // Sürücü / servis / yardımcı: adı uygulamaya benzemese de içindeki kimlik aynı firmaya ait olabilir.
+            if identifierMatchedDirs.contains(loc.path), let bid = app.bundleID?.lowercased() {
+                let have = Set(found.map(\.path))
+                for u in FileSizer.children(of: dir) where !have.contains(u.path) {
+                    let id = OfficialUninstaller.identifier(of: u).lowercased()
+                    if id == bid || id.hasPrefix(bid + ".") {
+                        found.append(u)
+                    } else if vendorUnique, id.split(separator: ".").count >= 3, vendor(id) == appVendor {
+                        found.append(u)
+                        vendorOnly.insert(u.path)
+                    }
+                }
+            }
             for u in found {
                 let size = FileSizer.size(of: u)
+                let byVendor = vendorOnly.contains(u.path)
                 items.append(CleanItem(url: u, size: size, risk: loc.risk, category: loc.label, categoryIcon: loc.icon,
-                                       note: loc.path.hasPrefix("/Library") ? "Silmek için yönetici izni gerekebilir" : "",
-                                       modified: FileSizer.modified(u), isSelected: loc.risk != .risky,
-                                       impact: leftoverImpact(loc.label, app: app.name)))
+                                       note: byVendor ? "Aynı firmaya ait (\(appVendor)) — kontrol et"
+                                           : loc.path.hasPrefix("/Library") ? "Silmek için yönetici izni gerekebilir" : "",
+                                       modified: FileSizer.modified(u), isSelected: loc.risk != .risky && !byVendor,
+                                       impact: leftoverImpact(loc.label, app: app.name)
+                                           + (byVendor ? " Adı değil kimliği bu uygulamanın firmasıyla eşleşti; firmanın başka bir ürününü kullanıyorsan silme." : "")))
             }
         }
         return JunkScanner.removeNested(items)
@@ -151,6 +183,14 @@ enum AppScanner {
         case "Günlükler": return "\(app) günlük kayıtları; etkisi yok."
         case "Web Depolama", "Çerezler": return "\(app) içindeki web oturumların kapanır, tekrar giriş yapman gerekebilir."
         case "Başlangıç Ajanları": return "\(app)'in arka planda çalışan yardımcısı (güncelleyici vb.) artık başlamaz."
+        case "Sürücüler (yönetici)":
+            return "\(app)'in çekirdek sürücüsü. Uygulama kaldırılıyorsa gereksiz; sildikten sonra Mac'i yeniden başlat. Yönetici izni gerekir."
+        case "Dosya Sistemi Eklentileri (yönetici)":
+            return "\(app)'in disk biçimi desteği (ör. NTFS yazma). Silersen bu biçimdeki diskler macOS'un kendi desteğiyle (çoğu zaman salt okunur) açılır."
+        case "Yönetici Yardımcıları (yönetici)":
+            return "\(app)'in yönetici yetkisiyle çalışan yardımcı programı. Uygulama kaldırılıyorsa gereksiz."
+        case "Ayar Panelleri (yönetici)", "Ayar Panelleri":
+            return "\(app)'in Sistem Ayarları'ndaki paneli. Uygulama kaldırılıyorsa gereksiz."
         case "Uygulama Betikleri": return "\(app) eklenti/betik izinleri; etkisi yok denecek kadar az."
         default: return "Sistem geneli dosya; silmek için yönetici izni gerekir. \(app) tamamen kaldırılıyorsa güvenli."
         }
